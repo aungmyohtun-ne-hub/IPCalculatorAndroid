@@ -23,6 +23,56 @@ jobs:
           cp -a /tmp/ipc/IPCalculatorAndroid/. .
           rm -rf .github/workflows/android.yml
 
+      - name: Apply custom app icon
+        run: |
+          ICON_FILE=""
+          for f in ic_launcher.jpg ic_launcher.png app-icon.jpg app-icon.png; do
+            if [ -f "$f" ]; then
+              ICON_FILE="$f"
+              break
+            fi
+          done
+
+          if [ -n "$ICON_FILE" ]; then
+            sudo apt-get update -qq && sudo apt-get install -y -qq imagemagick || true
+            RES_DIR="app/src/main/res"
+            for d in mipmap-mdpi:48 mipmap-hdpi:72 mipmap-xhdpi:96 mipmap-xxhdpi:144 mipmap-xxxhdpi:192; do
+              DIR_NAME="${d%:*}"
+              SIZE="${d#*:}"
+              mkdir -p "$RES_DIR/$DIR_NAME"
+              rm -f "$RES_DIR/$DIR_NAME/ic_launcher.webp" "$RES_DIR/$DIR_NAME/ic_launcher_round.webp"
+              if command -v convert >/dev/null 2>&1; then
+                convert "$ICON_FILE" -resize "${SIZE}x${SIZE}!" "$RES_DIR/$DIR_NAME/ic_launcher.png"
+                cp "$RES_DIR/$DIR_NAME/ic_launcher.png" "$RES_DIR/$DIR_NAME/ic_launcher_round.png"
+              else
+                cp "$ICON_FILE" "$RES_DIR/$DIR_NAME/ic_launcher.png"
+                cp "$ICON_FILE" "$RES_DIR/$DIR_NAME/ic_launcher_round.png"
+              fi
+            done
+            rm -rf "$RES_DIR/mipmap-anydpi-v26"
+
+            MANIFEST="app/src/main/AndroidManifest.xml"
+            if [ -f "$MANIFEST" ]; then
+              python3 - <<'EOF'
+          from pathlib import Path
+          import re
+          p = Path("app/src/main/AndroidManifest.xml")
+          s = p.read_text(encoding="utf-8")
+          if "android:icon=" in s:
+              s = re.sub(r'android:icon="[^"]*"', 'android:icon="@mipmap/ic_launcher"', s)
+          else:
+              s = s.replace("<application", '<application android:icon="@mipmap/ic_launcher"', 1)
+          if "android:roundIcon=" in s:
+              s = re.sub(r'android:roundIcon="[^"]*"', 'android:roundIcon="@mipmap/ic_launcher_round"', s)
+          else:
+              s = s.replace("<application", '<application android:roundIcon="@mipmap/ic_launcher_round"', 1)
+          p.write_text(s, encoding="utf-8")
+          EOF
+            fi
+          else
+            echo "No custom icon file found, keeping default icon."
+          fi
+
       - name: Set up JDK
         uses: actions/setup-java@v4
         with:
@@ -62,4 +112,3 @@ jobs:
         with:
           name: IP-Calculator-APK
           path: app/build/outputs/apk/debug/app-debug.apk
-
