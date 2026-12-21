@@ -11,15 +11,15 @@ jobs:
     env:
       ANDROID_HOME: /usr/local/lib/android/sdk
       ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
-      ORG_GRADLE_PROJECT_kotlinJvmTarget: "17"
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
       - name: Extract project ZIP
         run: |
+          rm -rf /tmp/ipc
           mkdir -p /tmp/ipc
-          unzip IPCalculatorAndroid_CloudBuild.zip -d /tmp/ipc
+          unzip -o IPCalculatorAndroid_CloudBuild-v2.zip -d /tmp/ipc
           cp -a /tmp/ipc/IPCalculatorAndroid/. .
           rm -rf .github/workflows/android.yml
 
@@ -55,23 +55,7 @@ jobs:
           "$SDKMANAGER" --sdk_root="$ANDROID_HOME" "platforms;android-35" "build-tools;35.0.0"
 
       - name: Build APK
-        run: |
-          cat <<'EOF' > /tmp/jvm17.init.gradle
-          allprojects {
-              tasks.withType(org.gradle.api.tasks.compile.JavaCompile).configureEach {
-                  sourceCompatibility = JavaVersion.VERSION_17
-                  targetCompatibility = JavaVersion.VERSION_17
-              }
-          }
-          EOF
-
-          CMD="gradle"
-          if [ -f "./gradlew" ]; then
-            chmod +x ./gradlew
-            CMD="./gradlew"
-          fi
-
-          $CMD --init-script /tmp/jvm17.init.gradle assembleDebug
+        run: gradle assembleDebug
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
