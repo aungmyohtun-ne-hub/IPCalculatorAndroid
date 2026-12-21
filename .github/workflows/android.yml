@@ -11,6 +11,7 @@ jobs:
     env:
       ANDROID_HOME: /usr/local/lib/android/sdk
       ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
+      ORG_GRADLE_PROJECT_kotlinJvmTarget: "17"
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -20,6 +21,7 @@ jobs:
           mkdir -p /tmp/ipc
           unzip IPCalculatorAndroid_CloudBuild.zip -d /tmp/ipc
           cp -a /tmp/ipc/IPCalculatorAndroid/. .
+          rm -rf .github/workflows/android.yml
 
       - name: Set up JDK
         uses: actions/setup-java@v4
@@ -52,6 +54,20 @@ jobs:
           fi
           "$SDKMANAGER" --sdk_root="$ANDROID_HOME" "platforms;android-35" "build-tools;35.0.0"
 
+      - name: Patch JVM target in build.gradle.kts
+        run: |
+          if [ -f "app/build.gradle.kts" ]; then
+            python3 - <<'EOF'
+          from pathlib import Path
+          p = Path("app/build.gradle.kts")
+          text = p.read_text(encoding="utf-8")
+          text = text.replace("JavaVersion.VERSION_1_8", "JavaVersion.VERSION_17")
+          text = text.replace('jvmTarget = "1.8"', 'jvmTarget = "17"')
+          text = text.replace("JvmTarget.JVM_1_8", "JvmTarget.JVM_17")
+          p.write_text(text, encoding="utf-8")
+          EOF
+          fi
+
       - name: Build APK
         run: |
           if [ -f "./gradlew" ]; then
@@ -66,4 +82,4 @@ jobs:
         with:
           name: IP-Calculator-APK
           path: app/build/outputs/apk/debug/app-debug.apk
-          
+
