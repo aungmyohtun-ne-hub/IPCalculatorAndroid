@@ -23,7 +23,7 @@ jobs:
           set -e
           rm -rf /tmp/ipc
           mkdir -p /tmp/ipc
-          unzip -o IPCalculatorAndroid_CloudBuild-v6.zip -d /tmp/ipc
+          unzip -o IPCalculatorAndroid_CloudBuild-v5.zip -d /tmp/ipc
           cp -a /tmp/ipc/IPCalculatorAndroid/. .
           base64 -d ic_launcher.png.b64 > ic_launcher.png
 
