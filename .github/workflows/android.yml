@@ -19,7 +19,7 @@ jobs:
         run: |
           rm -rf /tmp/ipc
           mkdir -p /tmp/ipc
-          unzip -o IPCalculatorAndroid_CloudBuild-v3.zip -d /tmp/ipc
+          unzip -o IPCalculatorAndroid_CloudBuild-v4.zip -d /tmp/ipc
           cp -a /tmp/ipc/IPCalculatorAndroid/. .
           rm -rf .github/workflows/android.yml
 
