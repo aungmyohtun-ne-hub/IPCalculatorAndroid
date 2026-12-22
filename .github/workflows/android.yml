@@ -1,31 +1,108 @@
+
 name: Build Android APK
 
 on:
   workflow_dispatch:
   push:
-    branches: ["main"]
+    branches:
+      - main
+
+permissions:
+  contents: read
 
 jobs:
   build:
     runs-on: ubuntu-latest
+
     env:
       ANDROID_HOME: /usr/local/lib/android/sdk
       ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
+
     steps:
+      # 1. Checkout repository
       - name: Checkout
         uses: actions/checkout@v4
 
+      # 2. Extract Android project
       - name: Extract project ZIP
         run: |
+          set -e
+
           rm -rf /tmp/ipc
           mkdir -p /tmp/ipc
-          unzip -o IPCalculatorAndroid_CloudBuild-v5.zip -d /tmp/ipc
-          cp -a /tmp/ipc/IPCalculatorAndroid/. .
-          rm -rf .github/workflows/android.yml
 
+          unzip -o IPCalculatorAndroid_CloudBuild-v5.zip -d /tmp/ipc
+
+          cp -a /tmp/ipc/IPCalculatorAndroid/. .
+
+          echo "Project files:"
+          find app/src/main -type f
+
+      # 3. Create Gradle configuration
+      - name: Create Gradle Build Files
+        run: |
+          set -e
+
+          cat > settings.gradle.kts <<'EOF'
+          pluginManagement {
+              repositories {
+                  google()
+                  mavenCentral()
+                  gradlePluginPortal()
+              }
+          }
+
+          dependencyResolutionManagement {
+              repositories {
+                  google()
+                  mavenCentral()
+              }
+          }
+
+          rootProject.name = "IPCalculatorAndroid"
+          include(":app")
+          EOF
+
+          cat > build.gradle.kts <<'EOF'
+          plugins {
+              id("com.android.application") version "8.7.3" apply false
+              id("org.jetbrains.kotlin.android") version "2.0.21" apply false
+          }
+          EOF
+
+          cat > app/build.gradle.kts <<'EOF'
+          plugins {
+              id("com.android.application")
+              id("org.jetbrains.kotlin.android")
+          }
+
+          android {
+              namespace = "com.rk.ipcalculator"
+              compileSdk = 35
+
+              defaultConfig {
+                  applicationId = "com.rk.ipcalculator"
+                  minSdk = 23
+                  targetSdk = 35
+                  versionCode = 1
+                  versionName = "1.0"
+              }
+          }
+
+          dependencies {
+              implementation("androidx.appcompat:appcompat:1.7.0")
+          }
+          EOF
+
+          echo "Gradle configuration created successfully."
+
+      # 4. Apply custom app icon
       - name: Apply custom app icon
         run: |
+          set -e
+
           ICON_FILE=""
+
           for f in ic_launcher.jpg ic_launcher.png app-icon.jpg app-icon.png; do
             if [ -f "$f" ]; then
               ICON_FILE="$f"
@@ -34,81 +111,131 @@ jobs:
           done
 
           if [ -n "$ICON_FILE" ]; then
-            sudo apt-get update -qq && sudo apt-get install -y -qq imagemagick || true
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq imagemagick
+
             RES_DIR="app/src/main/res"
+
             for d in mipmap-mdpi:48 mipmap-hdpi:72 mipmap-xhdpi:96 mipmap-xxhdpi:144 mipmap-xxxhdpi:192; do
               DIR_NAME="${d%:*}"
               SIZE="${d#*:}"
+
               mkdir -p "$RES_DIR/$DIR_NAME"
-              rm -f "$RES_DIR/$DIR_NAME/ic_launcher.webp" "$RES_DIR/$DIR_NAME/ic_launcher_round.webp"
-              if command -v convert >/dev/null 2>&1; then
-                convert "$ICON_FILE" -resize "${SIZE}x${SIZE}!" "$RES_DIR/$DIR_NAME/ic_launcher.png"
-                cp "$RES_DIR/$DIR_NAME/ic_launcher.png" "$RES_DIR/$DIR_NAME/ic_launcher_round.png"
-              else
-                cp "$ICON_FILE" "$RES_DIR/$DIR_NAME/ic_launcher.png"
-                cp "$ICON_FILE" "$RES_DIR/$DIR_NAME/ic_launcher_round.png"
-              fi
+
+              convert "$ICON_FILE" -resize "${SIZE}x${SIZE}!" "$RES_DIR/$DIR_NAME/ic_launcher.png"
+
+              cp "$RES_DIR/$DIR_NAME/ic_launcher.png" "$RES_DIR/$DIR_NAME/ic_launcher_round.png"
             done
+
             rm -rf "$RES_DIR/mipmap-anydpi-v26"
 
             MANIFEST="app/src/main/AndroidManifest.xml"
-            if [ -f "$MANIFEST" ]; then
-              python3 - <<'EOF'
+
+            python3 - <<'PY'
           from pathlib import Path
           import re
+
           p = Path("app/src/main/AndroidManifest.xml")
           s = p.read_text(encoding="utf-8")
+
           if "android:icon=" in s:
-              s = re.sub(r'android:icon="[^"]*"', 'android:icon="@mipmap/ic_launcher"', s)
+              s = re.sub(
+                  r'android:icon="[^"]*"',
+                  'android:icon="@mipmap/ic_launcher"',
+                  s
+              )
           else:
-              s = s.replace("<application", '<application android:icon="@mipmap/ic_launcher"', 1)
+              s = s.replace(
+                  "<application",
+                  '<application android:icon="@mipmap/ic_launcher"',
+                  1
+              )
+
           if "android:roundIcon=" in s:
-              s = re.sub(r'android:roundIcon="[^"]*"', 'android:roundIcon="@mipmap/ic_launcher_round"', s)
+              s = re.sub(
+                  r'android:roundIcon="[^"]*"',
+                  'android:roundIcon="@mipmap/ic_launcher_round"',
+                  s
+              )
           else:
-              s = s.replace("<application", '<application android:roundIcon="@mipmap/ic_launcher_round"', 1)
+              s = s.replace(
+                  "<application",
+                  '<application android:roundIcon="@mipmap/ic_launcher_round"',
+                  1
+              )
+
           p.write_text(s, encoding="utf-8")
-          EOF
-            fi
+          PY
+
+            echo "Custom icon applied."
+
           else
-            echo "No custom icon file found, keeping default icon."
+            echo "No custom icon found. Keeping default icon."
           fi
 
+      # 5. Set up JDK
       - name: Set up JDK
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: "17"
 
+      # 6. Set up Gradle
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.9"
 
+      # 7. Set up Android SDK
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
-        continue-on-error: true
 
+      # 8. Accept Android SDK Licenses
       - name: Accept Android SDK Licenses
         run: |
           SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+
           if [ ! -x "$SDKMANAGER" ]; then
             SDKMANAGER="$ANDROID_HOME/cmdline-tools/16.0/bin/sdkmanager"
           fi
+
           yes | "$SDKMANAGER" --sdk_root="$ANDROID_HOME" --licenses || true
 
-      - name: Install SDK
+      # 9. Install Android SDK
+      - name: Install Android SDK
         run: |
           SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+
           if [ ! -x "$SDKMANAGER" ]; then
             SDKMANAGER="$ANDROID_HOME/cmdline-tools/16.0/bin/sdkmanager"
           fi
-          "$SDKMANAGER" --sdk_root="$ANDROID_HOME" "platforms;android-35" "build-tools;35.0.0"
 
+          "$SDKMANAGER" --sdk_root="$ANDROID_HOME" \
+            "platforms;android-35" \
+            "build-tools;35.0.0"
+
+      # 10. Verify project configuration
+      - name: Verify Gradle Files
+        run: |
+          set -e
+
+          test -f settings.gradle.kts
+          test -f build.gradle.kts
+          test -f app/build.gradle.kts
+          test -f app/src/main/AndroidManifest.xml
+
+          echo "All required project files exist."
+
+      # 11. Build APK
       - name: Build APK
-        run: gradle assembleDebug
+        run: |
+          gradle assembleDebug --stacktrace
 
+      # 12. Upload APK
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: IP-Calculator-APK
           path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 30
