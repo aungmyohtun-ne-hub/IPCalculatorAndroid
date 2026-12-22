@@ -1,4 +1,4 @@
-name: Build Android APK v7
+name: Build Android APK v8
 
 on:
   workflow_dispatch:
@@ -60,6 +60,7 @@ jobs:
               "        super.onCreate(savedInstanceState)",
               """        super.onCreate(savedInstanceState)
 
+                  androidx.core.view.WindowCompat.setDecorFitsSystemWindows(window, true)
                   isLightMode = getSharedPreferences("ipcalc_settings", MODE_PRIVATE)
                       .getBoolean("light_mode", false)
                   val barColor = color("#0D1114")
@@ -83,7 +84,7 @@ jobs:
                       setTextColor(textMain)
                   })
                   root.addView(TextView(this).apply {"""
-          new = """        // Header and persistent Light/Dark mode switch
+          new = """        // Compact, borderless sliding theme toggle inside the app header
                   val headerRow = LinearLayout(this).apply {
                       orientation = LinearLayout.HORIZONTAL
                       gravity = Gravity.CENTER_VERTICAL
@@ -96,25 +97,51 @@ jobs:
                       setTextColor(textMain)
                       layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
                   })
-                  headerRow.addView(Button(this).apply {
-                      text = if (isLightMode) "☾ DARK" else "☀ LIGHT"
-                      textSize = 11f
-                      isAllCaps = false
-                      setTypeface(Typeface.MONOSPACE, Typeface.BOLD)
-                      setTextColor(textMain)
+                  val themeTrack = android.widget.FrameLayout(this).apply {
                       background = GradientDrawable().apply {
-                          setColor(cardBg)
-                          setStroke(dp(1), accent)
-                          cornerRadius = dp(10).toFloat()
+                          setColor(if (isLightMode) 0xFFE2EEE6.toInt() else 0xFF26332D.toInt())
+                          cornerRadius = dp(18).toFloat()
                       }
-                      setPadding(dp(10), 0, dp(10), 0)
-                      setOnClickListener {
-                          isLightMode = !isLightMode
-                          getSharedPreferences("ipcalc_settings", MODE_PRIVATE).edit()
-                              .putBoolean("light_mode", isLightMode).apply()
-                          recreate()
+                      layoutParams = LinearLayout.LayoutParams(dp(54), dp(30)).apply {
+                          leftMargin = dp(8)
                       }
-                  })
+                      isClickable = true
+                      isFocusable = true
+                  }
+                  val themeThumb = TextView(this).apply {
+                      text = if (isLightMode) "☀" else "☾"
+                      textSize = 15f
+                      gravity = Gravity.CENTER
+                      setTextColor(if (isLightMode) 0xFF245C3B.toInt() else 0xFF14221A.toInt())
+                      background = GradientDrawable().apply {
+                          shape = GradientDrawable.OVAL
+                          setColor(if (isLightMode) 0xFFFFFFFF.toInt() else accent)
+                      }
+                      layoutParams = android.widget.FrameLayout.LayoutParams(dp(24), dp(24)).apply {
+                          gravity = Gravity.CENTER_VERTICAL or Gravity.START
+                          leftMargin = dp(3)
+                      }
+                      translationX = if (isLightMode) dp(24).toFloat() else 0f
+                  }
+                  themeTrack.addView(themeThumb)
+                  themeTrack.setOnClickListener {
+                      isLightMode = !isLightMode
+                      getSharedPreferences("ipcalc_settings", MODE_PRIVATE).edit()
+                          .putBoolean("light_mode", isLightMode).apply()
+                      themeThumb.text = if (isLightMode) "☀" else "☾"
+                      val target = if (isLightMode) dp(24).toFloat() else 0f
+                      android.animation.ValueAnimator.ofFloat(themeThumb.translationX, target).apply {
+                          duration = 180
+                          addUpdateListener { themeThumb.translationX = it.animatedValue as Float }
+                          addListener(object : android.animation.AnimatorListenerAdapter() {
+                              override fun onAnimationEnd(animation: android.animation.Animator) {
+                                  recreate()
+                              }
+                          })
+                          start()
+                      }
+                  }
+                  headerRow.addView(themeTrack)
                   root.addView(headerRow)
                   root.addView(TextView(this).apply {"""
           if old not in s:
@@ -166,8 +193,8 @@ jobs:
                   applicationId = "com.rk.ipcalculator"
                   minSdk = 23
                   targetSdk = 35
-                  versionCode = 7
-                  versionName = "1.7"
+                  versionCode = 8
+                  versionName = "1.8"
               }
           }
           dependencies {
@@ -236,7 +263,7 @@ jobs:
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: IP-Calculator-APK-v7
+          name: IP-Calculator-APK-v8
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 30
