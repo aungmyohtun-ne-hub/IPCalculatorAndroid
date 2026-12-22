@@ -1,98 +1,15 @@
-name: Build Android APK
-
-on:
-  workflow_dispatch:
-  push:
-    branches: ["main"]
-
-jobs:
-  build:
-    runs-on: ubuntu-latest
-    env:
-      ANDROID_HOME: /usr/local/lib/android/sdk
-      ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Extract project ZIP
-        run: |
-          rm -rf /tmp/ipc
-          mkdir -p /tmp/ipc
-          unzip -o IPCalculatorAndroid_CloudBuild-v2.zip -d /tmp/ipc
-          cp -a /tmp/ipc/IPCalculatorAndroid/. .
-          rm -rf .github/workflows/android.yml
-
-      - name: Apply custom app icon
-        run: |
-          ICON_FILE=""
-          for f in ic_launcher.jpg ic_launcher.png app-icon.jpg app-icon.png; do
-            if [ -f "$f" ]; then
-              ICON_FILE="$f"
-              break
-            fi
-          done
-
-          if [ -n "$ICON_FILE" ]; then
-            sudo apt-get update -qq && sudo apt-get install -y -qq imagemagick || true
-            RES_DIR="app/src/main/res"
-            for d in mipmap-mdpi:48 mipmap-hdpi:72 mipmap-xhdpi:96 mipmap-xxhdpi:144 mipmap-xxxhdpi:192; do
-              DIR_NAME="${d%:*}"
-              SIZE="${d#*:}"
-              mkdir -p "$RES_DIR/$DIR_NAME"
-              rm -f "$RES_DIR/$DIR_NAME/ic_launcher.webp" "$RES_DIR/$DIR_NAME/ic_launcher_round.webp"
-              if command -v convert >/dev/null 2>&1; then
-                convert "$ICON_FILE" -resize "${SIZE}x${SIZE}!" "$RES_DIR/$DIR_NAME/ic_launcher.png"
-                cp "$RES_DIR/$DIR_NAME/ic_launcher.png" "$RES_DIR/$DIR_NAME/ic_launcher_round.png"
-              else
-                cp "$ICON_FILE" "$RES_DIR/$DIR_NAME/ic_launcher.png"
-                cp "$ICON_FILE" "$RES_DIR/$DIR_NAME/ic_launcher_round.png"
-              fi
-            done
-            rm -rf "$RES_DIR/mipmap-anydpi-v26"
-
-            MANIFEST="app/src/main/AndroidManifest.xml"
-            if [ -f "$MANIFEST" ]; then
-              python3 - <<'EOF'
-          from pathlib import Path
-          import re
-          p = Path("app/src/main/AndroidManifest.xml")
-          s = p.read_text(encoding="utf-8")
-          if "android:icon=" in s:
-              s = re.sub(r'android:icon="[^"]*"', 'android:icon="@mipmap/ic_launcher"', s)
-          else:
-              s = s.replace("<application", '<application android:icon="@mipmap/ic_launcher"', 1)
-          if "android:roundIcon=" in s:
-              s = re.sub(r'android:roundIcon="[^"]*"', 'android:roundIcon="@mipmap/ic_launcher_round"', s)
-          else:
-              s = s.replace("<application", '<application android:roundIcon="@mipmap/ic_launcher_round"', 1)
-          p.write_text(s, encoding="utf-8")
-          EOF
-            fi
-          else
-            echo "No custom icon file found, keeping default icon."
-          fi
-
       - name: Inject Subnet Table generator & See More sheet/dialog
         run: |
-          python3 - <<'EOF'
-          from pathlib import Path
-          import re
+          MAIN_KT=$(find app/src/main/java -name "MainActivity.kt" | head -n 1)
+          if [ -z "$MAIN_KT" ]; then
+            echo "MainActivity.kt not found; skipping injection."
+            exit 0
+          fi
+          PKG_DIR=$(dirname "$MAIN_KT")
+          PKG_NAME=$(grep -m1 '^package ' "$MAIN_KT" | sed 's/^package //;s/;.*//;s/[[:space:]]//g')
+          PKG_NAME="${PKG_NAME:-com.rk.ipcalculator}"
 
-          java_root = Path("app/src/main/java")
-          mains = list(java_root.rglob("MainActivity.kt"))
-          if not mains:
-              print("MainActivity.kt not found; skipping injection.")
-              raise SystemExit(0)
-
-          main_kt = mains[0]
-          pkg_dir = main_kt.parent
-          main_text = main_kt.read_text(encoding="utf-8")
-          m = re.search(r'^\s*package\s+([A-Za-z0-9_.]+)', main_text, re.M)
-          pkg_name = m.group(1) if m else "com.rk.ipcalculator"
-
-          gen_code = f'''package {pkg_name}
-
+          cat <<'EOF' > "$PKG_DIR/SubnetTableGenerator.kt"
           data class SubnetTableRow(
               val networkAddress: String,
               val usableRange: String,
@@ -107,21 +24,21 @@ jobs:
               val nextOffset: Long
           )
 
-          object SubnetTableGenerator {{
-              private fun ipToLong(ip: String): Long {{
+          object SubnetTableGenerator {
+              private fun ipToLong(ip: String): Long {
                   val parts = ip.trim().split(".")
-                  require(parts.size == 4) {{ "Invalid IPv4: $ip" }}
+                  require(parts.size == 4) { "Invalid IPv4: $ip" }
                   var acc = 0L
-                  for (p in parts) {{
+                  for (p in parts) {
                       val v = p.toInt()
-                      require(v in 0..255) {{ "Invalid octet: $p" }}
+                      require(v in 0..255) { "Invalid octet: $p" }
                       acc = (acc shl 8) or v.toLong()
-                  }}
+                  }
                   return acc
-              }}
+              }
 
               private fun longToIp(ip: Long): String =
-                  listOf(24, 16, 8, 0).joinToString(".") {{ shift -> ((ip ushr shift) and 0xFFL).toString() }}
+                  listOf(24, 16, 8, 0).joinToString(".") { shift -> ((ip ushr shift) and 0xFFL).toString() }
 
               private fun prefixToMaskLong(prefix: Int): Long =
                   if (prefix == 0) 0L else (-1L shl (32 - prefix)) and 0xFFFFFFFFL
@@ -132,27 +49,27 @@ jobs:
                   networkClass: String = "Any",
                   offset: Long = 0L,
                   pageSize: Int = 50
-              ): SubnetTablePage {{
-                  if (prefix !in 0..32) {{
+              ): SubnetTablePage {
+                  if (prefix !in 0..32) {
                       return SubnetTablePage(emptyList(), 0L, 0, false, 0L)
-                  }}
-                  val ipLong = runCatching {{ ipToLong(ip) }}.getOrNull()
+                  }
+                  val ipLong = runCatching { ipToLong(ip) }.getOrNull()
                       ?: return SubnetTablePage(emptyList(), 0L, 0, false, 0L)
 
                   val step = 1L shl (32 - prefix)
                   val firstOctet = (ipLong ushr 24) and 0xFFL
 
-                  val (scopeStart, scopeEndExclusive) = when (networkClass.uppercase()) {{
+                  val (scopeStart, scopeEndExclusive) = when (networkClass.uppercase()) {
                       "A" -> (firstOctet shl 24) to ((firstOctet shl 24) + (1L shl 24))
                       "B" -> (ipLong and 0xFFFF0000L) to ((ipLong and 0xFFFF0000L) + (1L shl 16))
                       "C" -> (ipLong and 0xFFFFFF00L) to ((ipLong and 0xFFFFFF00L) + (1L shl 8))
-                      else -> {{
+                      else -> {
                           val parentPrefix = minOf(prefix, 24)
                           val start = ipLong and prefixToMaskLong(parentPrefix)
                           val size = maxOf(step * 16L, 1L shl 8)
                           start to minOf(start + size, 0x100000000L)
-                      }}
-                  }}
+                      }
+                  }
 
                   val alignedStart = (scopeStart / step) * step
                   val totalInScope = maxOf(0L, (scopeEndExclusive - alignedStart + step - 1L) / step)
@@ -161,22 +78,22 @@ jobs:
                   val countToTake = minOf(remaining, pageSize.toLong()).toInt()
 
                   val rows = ArrayList<SubnetTableRow>(countToTake)
-                  for (i in 0 until countToTake) {{
+                  for (i in 0 until countToTake) {
                       val idx = safeOffset + i
                       val cur = alignedStart + (idx * step)
                       if (cur >= 0x100000000L) break
                       val bcast = minOf(cur + step - 1L, 0xFFFFFFFFL)
-                      val usableRange = if (step >= 4L) {{
-                          "${{longToIp(cur + 1L)}} - ${{longToIp(bcast - 1L)}}"
-                      }} else {{
+                      val usableRange = if (step >= 4L) {
+                          "${longToIp(cur + 1L)} - ${longToIp(bcast - 1L)}"
+                      } else {
                           "N/A"
-                      }}
+                      }
                       rows += SubnetTableRow(
                           networkAddress = longToIp(cur),
                           usableRange = usableRange,
                           broadcastAddress = longToIp(bcast)
                       )
-                  }}
+                  }
 
                   val nextOffset = safeOffset + rows.size
                   return SubnetTablePage(
@@ -186,208 +103,7 @@ jobs:
                       hasMore = nextOffset < totalInScope,
                       nextOffset = nextOffset
                   )
-              }}
-          }}
-          '''
-          out_file = pkg_dir / "SubnetTableGenerator.kt"
-          out_file.write_text(gen_code.lstrip(), encoding="utf-8")
-          print(f"Wrote {out_file}")
-
-          ui_helper = f'''package {pkg_name}
-
-          import android.app.AlertDialog
-          import android.content.Context
-          import android.graphics.Color
-          import android.graphics.Typeface
-          import android.view.Gravity
-          import android.widget.Button
-          import android.widget.LinearLayout
-          import android.widget.ScrollView
-          import android.widget.TextView
-
-          object SubnetTableDialog {{
-              fun show(context: Context, ip: String, prefix: Int, initialClass: String = "Any") {{
-                  var selectedClass = initialClass
-                  var offset = 0L
-                  val pageSize = 50
-                  val loadedRows = mutableListOf<SubnetTableRow>()
-                  var lastPage = SubnetTableGenerator.buildPage(ip, prefix, selectedClass, 0L, pageSize)
-                  loadedRows.addAll(lastPage.rows)
-
-                  val root = LinearLayout(context).apply {{
-                      orientation = LinearLayout.VERTICAL
-                      setBackgroundColor(Color.parseColor("#0B0F12"))
-                      setPadding(24, 24, 24, 24)
-                  }}
-
-                  val headerInfo = TextView(context).apply {{
-                      textSize = 13f
-                      setTextColor(Color.parseColor("#7CE8A8"))
-                      typeface = Typeface.MONOSPACE
-                  }}
-                  root.addView(headerInfo)
-
-                  val classRow = LinearLayout(context).apply {{
-                      orientation = LinearLayout.HORIZONTAL
-                      setPadding(0, 12, 0, 12)
-                  }}
-                  val classes = listOf("Any", "A", "B", "C")
-                  val classButtons = mutableListOf<Button>()
-
-                  val tableContainer = LinearLayout(context).apply {{
-                      orientation = LinearLayout.VERTICAL
-                  }}
-
-                  val seeMoreBtn = Button(context).apply {{
-                      textSize = 13f
-                      typeface = Typeface.MONOSPACE
-                      setBackgroundColor(Color.parseColor("#1D3B2B"))
-                      setTextColor(Color.parseColor("#A7F3C5"))
-                  }}
-
-                  fun renderTable() {{
-                      headerInfo.text = "Scope: $ip/$prefix | Class: $selectedClass | Shown: ${{loadedRows.size}} / ${{lastPage.totalInScope}}"
-                      classButtons.forEachIndexed {{ idx, btn ->
-                          val active = classes[idx] == selectedClass
-                          btn.setBackgroundColor(if (active) Color.parseColor("#256D49") else Color.parseColor("#151C21"))
-                          btn.setTextColor(if (active) Color.WHITE else Color.parseColor("#9FB0BA"))
-                      }}
-
-                      tableContainer.removeAllViews()
-                      val titleRow = LinearLayout(context).apply {{
-                          orientation = LinearLayout.HORIZONTAL
-                          setBackgroundColor(Color.parseColor("#162836"))
-                          setPadding(10, 10, 10, 10)
-                      }}
-                      listOf("Network", "Usable Range", "Broadcast").forEachIndexed {{ i, label ->
-                          val tv = TextView(context).apply {{
-                              text = label
-                              textSize = 12f
-                              setTypeface(typeface, Typeface.BOLD)
-                              setTextColor(Color.WHITE)
-                              gravity = if (i == 0) Gravity.START else Gravity.CENTER
-                              layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, if (i == 1) 1.4f else 1f)
-                          }}
-                          titleRow.addView(tv)
-                      }}
-                      tableContainer.addView(titleRow)
-
-                      loadedRows.forEachIndexed {{ idx, row ->
-                          val rView = LinearLayout(context).apply {{
-                              orientation = LinearLayout.HORIZONTAL
-                              setBackgroundColor(if (idx % 2 == 0) Color.parseColor("#10161A") else Color.parseColor("#172026"))
-                              setPadding(10, 10, 10, 10)
-                          }}
-                          val cols = listOf(row.networkAddress, row.usableRange, row.broadcastAddress)
-                          cols.forEachIndexed {{ cIdx, valStr ->
-                              val tv = TextView(context).apply {{
-                                  text = valStr
-                                  textSize = 11f
-                                  typeface = Typeface.MONOSPACE
-                                  setTextColor(Color.parseColor("#E2ECEF"))
-                                  gravity = if (cIdx == 0) Gravity.START else Gravity.CENTER
-                                  layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, if (cIdx == 1) 1.4f else 1f)
-                              }}
-                              rView.addView(tv)
-                          }}
-                          tableContainer.addView(rView)
-                      }}
-
-                      seeMoreBtn.isEnabled = lastPage.hasMore
-                      seeMoreBtn.alpha = if (lastPage.hasMore) 1f else 0.45f
-                      val rem = (lastPage.totalInScope - loadedRows.size).coerceAtLeast(0L)
-                      seeMoreBtn.text = if (lastPage.hasMore) "See more ($rem left)" else "All subnets shown"
-                  }}
-
-                  classes.forEach {{ cls ->
-                      val b = Button(context).apply {{
-                          text = cls
-                          textSize = 12f
-                          layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {{
-                              marginEnd = 6
-                          }}
-                          setOnClickListener {{
-                              selectedClass = cls
-                              offset = 0L
-                              loadedRows.clear()
-                              lastPage = SubnetTableGenerator.buildPage(ip, prefix, selectedClass, 0L, pageSize)
-                              loadedRows.addAll(lastPage.rows)
-                              renderTable()
-                          }}
-                      }}
-                      classButtons += b
-                      classRow.addView(b)
-                  }}
-                  root.addView(classRow)
-
-                  val scroll = ScrollView(context).apply {{
-                      layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 780)
-                  }}
-                  scroll.addView(tableContainer)
-                  root.addView(scroll)
-
-                  seeMoreBtn.setOnClickListener {{
-                      if (!lastPage.hasMore) return@setOnClickListener
-                      offset = lastPage.nextOffset
-                      lastPage = SubnetTableGenerator.buildPage(ip, prefix, selectedClass, offset, pageSize)
-                      loadedRows.addAll(lastPage.rows)
-                      renderTable()
-                  }}
-                  root.addView(LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {{
-                      topMargin = 14
-                  }}.let {{ lp -> seeMoreBtn.layoutParams = lp; seeMoreBtn }})
-
-                  renderTable()
-
-                  AlertDialog.Builder(context)
-                      .setTitle("Possible Subnets")
-                      .setView(root)
-                      .setPositiveButton("Close", null)
-                      .show()
-              }}
-          }}
-          '''
-          dialog_file = pkg_dir / "SubnetTableDialog.kt"
-          dialog_file.write_text(ui_helper.lstrip(), encoding="utf-8")
-          print(f"Wrote {dialog_file}")
+              }
+          }
           EOF
-
-      - name: Set up JDK
-        uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: "17"
-
-      - name: Set up Gradle
-        uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: "8.9"
-
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
-        continue-on-error: true
-
-      - name: Accept Android SDK Licenses
-        run: |
-          SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
-          if [ ! -x "$SDKMANAGER" ]; then
-            SDKMANAGER="$ANDROID_HOME/cmdline-tools/16.0/bin/sdkmanager"
-          fi
-          yes | "$SDKMANAGER" --sdk_root="$ANDROID_HOME" --licenses || true
-
-      - name: Install SDK
-        run: |
-          SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
-          if [ ! -x "$SDKMANAGER" ]; then
-            SDKMANAGER="$ANDROID_HOME/cmdline-tools/16.0/bin/sdkmanager"
-          fi
-          "$SDKMANAGER" --sdk_root="$ANDROID_HOME" "platforms;android-35" "build-tools;35.0.0"
-
-      - name: Build APK
-        run: gradle assembleDebug
-
-      - name: Upload APK
-        uses: actions/upload-artifact@v4
-        with:
-          name: IP-Calculator-APK
-          path: app/build/outputs/apk/debug/app-debug.apk
+          sed -i "1i package $PKG_NAME\n" "$PKG_DIR/SubnetTableGenerator.kt"
