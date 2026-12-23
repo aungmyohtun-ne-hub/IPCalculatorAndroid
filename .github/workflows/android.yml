@@ -1,11 +1,9 @@
-
 name: Build Android APK
 
 on:
   workflow_dispatch:
   push:
-    branches:
-      - main
+    branches: [main]
 
 permissions:
   contents: read
@@ -13,36 +11,179 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
-
     env:
       ANDROID_HOME: /usr/local/lib/android/sdk
       ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
-
     steps:
-      # 1. Checkout repository
       - name: Checkout
         uses: actions/checkout@v4
 
-      # 2. Extract Android project
-      - name: Extract project ZIP
+      - name: Extract v6 project and apply v7 appearance
         run: |
           set -e
-
           rm -rf /tmp/ipc
           mkdir -p /tmp/ipc
-
           unzip -o IPCalculatorAndroid_CloudBuild-v5.zip -d /tmp/ipc
-
           cp -a /tmp/ipc/IPCalculatorAndroid/. .
+          base64 -d ic_launcher.png.b64 > ic_launcher.png
+          mkdir -p app/src/main/res/drawable-nodpi
+          base64 -d localhost_mark.png.b64 > app/src/main/res/drawable-nodpi/localhost_mark.png
 
-          echo "Project files:"
-          find app/src/main -type f
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
 
-      # 3. Create Gradle configuration
+          p = Path("app/src/main/java/com/rk/ipcalculator/MainActivity.kt")
+          s = p.read_text(encoding="utf-8")
+          marker = "class MainActivity : AppCompatActivity() {"
+          helper = """class MainActivity : AppCompatActivity() {
+
+              private var isLightMode = false
+              private fun color(hex: String): Int {
+                  val light = mapOf(
+                      "#0D1114" to "#F3F7F5", "#161E24" to "#FFFFFF",
+                      "#7CE8A8" to "#16834A", "#E6EEF2" to "#17231D",
+                      "#9FB0BA" to "#64746B", "#0F1519" to "#F5FAF7",
+                      "#355568" to "#B8D8C6", "#5F717D" to "#8A9A91",
+                      "#081C15" to "#FFFFFF", "#A7F3C5" to "#16834A",
+                      "#1D3B2B" to "#E1F2E8", "#256D49" to "#D8F0E1",
+                      "#2C3B44" to "#C8D8CE", "#24313A" to "#DCE7E0",
+                      "#2E5B88" to "#D9EDE1", "#11171B" to "#F7FAF8",
+                      "#1B242B" to "#EDF4EF"
+                  )
+                  return Color.parseColor(if (isLightMode) light[hex] ?: hex else hex)
+              }
+          """
+          if marker not in s:
+              raise SystemExit("MainActivity class declaration not found")
+          s = s.replace(marker, helper, 1)
+
+          s = s.replace(
+              "        super.onCreate(savedInstanceState)",
+              """        super.onCreate(savedInstanceState)
+
+                  androidx.core.view.WindowCompat.setDecorFitsSystemWindows(window, true)
+                  isLightMode = getSharedPreferences("ipcalc_settings", MODE_PRIVATE)
+                      .getBoolean("light_mode", false)
+                  val barColor = color("#0D1114")
+                  window.statusBarColor = barColor
+                  window.navigationBarColor = barColor
+                  window.decorView.systemUiVisibility = if (isLightMode) {
+                      View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
+                  } else 0
+              """,
+              1
+          )
+
+          s = re.sub(r'Color\.parseColor\("(#[0-9A-Fa-f]{6})"\)', r'color("\1")', s)
+
+          old = """        // Header
+                  root.addView(TextView(this).apply {
+                      text = "IP CALCULATOR"
+                      textSize = 24f
+                      typeface = Typeface.MONOSPACE
+                      setTypeface(typeface, Typeface.BOLD)
+                      setTextColor(textMain)
+                  })
+                  root.addView(TextView(this).apply {"""
+          new = """        // Compact, borderless sliding theme toggle inside the app header
+                  val headerRow = LinearLayout(this).apply {
+                      orientation = LinearLayout.HORIZONTAL
+                      gravity = Gravity.CENTER_VERTICAL
+                  }
+                  headerRow.addView(TextView(this).apply {
+                      text = "IP CALCULATOR"
+                      textSize = 22f
+                      typeface = Typeface.MONOSPACE
+                      setTypeface(typeface, Typeface.BOLD)
+                      setTextColor(textMain)
+                      layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                  })
+                  val themeTrack = android.widget.FrameLayout(this).apply {
+                      background = GradientDrawable().apply {
+                          setColor(if (isLightMode) 0xFFE2EEE6.toInt() else 0xFF26332D.toInt())
+                          cornerRadius = dp(18).toFloat()
+                      }
+                      layoutParams = LinearLayout.LayoutParams(dp(54), dp(30)).apply {
+                          leftMargin = dp(8)
+                      }
+                      isClickable = true
+                      isFocusable = true
+                  }
+                  val themeThumb = TextView(this).apply {
+                      text = if (isLightMode) "☀" else "☾"
+                      textSize = 15f
+                      gravity = Gravity.CENTER
+                      setTextColor(if (isLightMode) 0xFF245C3B.toInt() else 0xFF14221A.toInt())
+                      background = GradientDrawable().apply {
+                          shape = GradientDrawable.OVAL
+                          setColor(if (isLightMode) 0xFFFFFFFF.toInt() else accent)
+                      }
+                      layoutParams = android.widget.FrameLayout.LayoutParams(dp(24), dp(24)).apply {
+                          gravity = Gravity.CENTER_VERTICAL or Gravity.START
+                          leftMargin = dp(3)
+                      }
+                      translationX = if (isLightMode) dp(24).toFloat() else 0f
+                  }
+                  themeTrack.addView(themeThumb)
+                  themeTrack.setOnClickListener {
+                      isLightMode = !isLightMode
+                      getSharedPreferences("ipcalc_settings", MODE_PRIVATE).edit()
+                          .putBoolean("light_mode", isLightMode).apply()
+                      themeThumb.text = if (isLightMode) "☀" else "☾"
+                      val target = if (isLightMode) dp(24).toFloat() else 0f
+                      android.animation.ValueAnimator.ofFloat(themeThumb.translationX, target).apply {
+                          duration = 180
+                          addUpdateListener { themeThumb.translationX = it.animatedValue as Float }
+                          addListener(object : android.animation.AnimatorListenerAdapter() {
+                              override fun onAnimationEnd(animation: android.animation.Animator) {
+                                  recreate()
+                              }
+                          })
+                          start()
+                      }
+                  }
+                  headerRow.addView(themeTrack)
+                  root.addView(headerRow)
+                  root.addView(TextView(this).apply {"""
+          if old not in s:
+              raise SystemExit("Expected app header block not found; refusing partial patch")
+          s = s.replace(old, new, 1)
+          footer_marker = "        root.addView(tableCard)"
+          footer_code = """        root.addView(tableCard)
+
+                  // Localhost Production footer
+                  val footerRow = LinearLayout(this).apply {
+                      orientation = LinearLayout.HORIZONTAL
+                      gravity = Gravity.CENTER
+                      setPadding(0, dp(18), 0, dp(8))
+                  }
+                  footerRow.addView(TextView(this).apply {
+                      text = "© 2026 Localhost Production"
+                      textSize = 10.5f
+                      typeface = Typeface.MONOSPACE
+                      setTextColor(textMuted)
+                      gravity = Gravity.CENTER_VERTICAL
+                  })
+                  footerRow.addView(android.widget.ImageView(this).apply {
+                      setImageResource(R.drawable.localhost_mark)
+                      scaleType = android.widget.ImageView.ScaleType.FIT_CENTER
+                      layoutParams = LinearLayout.LayoutParams(dp(18), dp(18)).apply {
+                          leftMargin = dp(6)
+                      }
+                      contentDescription = "Localhost Production logo"
+                  })
+                  root.addView(footerRow)
+          """
+          if footer_marker not in s:
+              raise SystemExit("Footer insertion point not found; refusing partial patch")
+          s = s.replace(footer_marker, footer_code, 1)
+          p.write_text(s, encoding="utf-8")
+          print("Light/Dark switch and footer patched.")
+          PY
+
       - name: Create Gradle Build Files
         run: |
-          set -e
-
           cat > settings.gradle.kts <<'EOF'
           pluginManagement {
               repositories {
@@ -51,151 +192,86 @@ jobs:
                   gradlePluginPortal()
               }
           }
-
           dependencyResolutionManagement {
               repositories {
                   google()
                   mavenCentral()
               }
           }
-
           rootProject.name = "IPCalculatorAndroid"
           include(":app")
           EOF
-
           cat > build.gradle.kts <<'EOF'
           plugins {
               id("com.android.application") version "8.7.3" apply false
               id("org.jetbrains.kotlin.android") version "2.0.21" apply false
           }
           EOF
-
           cat > app/build.gradle.kts <<'EOF'
           plugins {
               id("com.android.application")
               id("org.jetbrains.kotlin.android")
           }
-
           android {
               namespace = "com.rk.ipcalculator"
               compileSdk = 35
-
               compileOptions {
                   sourceCompatibility = JavaVersion.VERSION_17
                   targetCompatibility = JavaVersion.VERSION_17
               }
-
-              kotlinOptions {
-                  jvmTarget = "17"
-              }
-
+              kotlinOptions { jvmTarget = "17" }
               defaultConfig {
                   applicationId = "com.rk.ipcalculator"
                   minSdk = 23
                   targetSdk = 35
-                  versionCode = 1
-                  versionName = "1.0"
+                  versionCode = 8
+                  versionName = "1.8"
               }
           }
-
           dependencies {
               implementation("androidx.appcompat:appcompat:1.7.0")
           }
           EOF
 
-          echo "Gradle configuration created successfully."
-
-      # 4. Apply custom app icon
-      - name: Apply custom app icon
+      - name: Apply custom launcher icon
         run: |
           set -e
-
-          ICON_FILE=""
-
-          for f in ic_launcher.jpg ic_launcher.png app-icon.jpg app-icon.png; do
-            if [ -f "$f" ]; then
-              ICON_FILE="$f"
-              break
-            fi
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq imagemagick
+          RES_DIR="app/src/main/res"
+          for d in mipmap-mdpi:48 mipmap-hdpi:72 mipmap-xhdpi:96 mipmap-xxhdpi:144 mipmap-xxxhdpi:192; do
+            DIR_NAME="${d%:*}"
+            SIZE="${d#*:}"
+            mkdir -p "$RES_DIR/$DIR_NAME"
+            convert ic_launcher.png -resize "${SIZE}x${SIZE}!" "$RES_DIR/$DIR_NAME/ic_launcher.png"
+            cp "$RES_DIR/$DIR_NAME/ic_launcher.png" "$RES_DIR/$DIR_NAME/ic_launcher_round.png"
           done
-
-          if [ -n "$ICON_FILE" ]; then
-            sudo apt-get update -qq
-            sudo apt-get install -y -qq imagemagick
-
-            RES_DIR="app/src/main/res"
-
-            for d in mipmap-mdpi:48 mipmap-hdpi:72 mipmap-xhdpi:96 mipmap-xxhdpi:144 mipmap-xxxhdpi:192; do
-              DIR_NAME="${d%:*}"
-              SIZE="${d#*:}"
-
-              mkdir -p "$RES_DIR/$DIR_NAME"
-
-              convert "$ICON_FILE" -resize "${SIZE}x${SIZE}!" "$RES_DIR/$DIR_NAME/ic_launcher.png"
-
-              cp "$RES_DIR/$DIR_NAME/ic_launcher.png" "$RES_DIR/$DIR_NAME/ic_launcher_round.png"
-            done
-
-            rm -rf "$RES_DIR/mipmap-anydpi-v26"
-
-            MANIFEST="app/src/main/AndroidManifest.xml"
-
-            python3 - <<'PY'
+          rm -rf "$RES_DIR/mipmap-anydpi-v26"
+          python3 - <<'PY'
           from pathlib import Path
           import re
-
           p = Path("app/src/main/AndroidManifest.xml")
           s = p.read_text(encoding="utf-8")
-
-          if "android:icon=" in s:
-              s = re.sub(
-                  r'android:icon="[^"]*"',
-                  'android:icon="@mipmap/ic_launcher"',
-                  s
-              )
-          else:
-              s = s.replace(
-                  "<application",
-                  '<application android:icon="@mipmap/ic_launcher"',
-                  1
-              )
-
-          if "android:roundIcon=" in s:
-              s = re.sub(
-                  r'android:roundIcon="[^"]*"',
-                  'android:roundIcon="@mipmap/ic_launcher_round"',
-                  s
-              )
-          else:
-              s = s.replace(
-                  "<application",
-                  '<application android:roundIcon="@mipmap/ic_launcher_round"',
-                  1
-              )
-
+          s = re.sub(r'android:icon="[^"]*"', 'android:icon="@mipmap/ic_launcher"', s)
+          s = re.sub(r'android:roundIcon="[^"]*"', 'android:roundIcon="@mipmap/ic_launcher_round"', s)
+          if "android:icon=" not in s:
+              s = s.replace("<application", '<application android:icon="@mipmap/ic_launcher"', 1)
+          if "android:roundIcon=" not in s:
+              s = s.replace("<application", '<application android:roundIcon="@mipmap/ic_launcher_round"', 1)
           p.write_text(s, encoding="utf-8")
           PY
 
-            echo "Custom icon applied."
-
-          else
-            echo "No custom icon found. Keeping default icon."
-          fi
-
-      # 5. Set up JDK
       - name: Set up JDK
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: "17"
 
-      # 6. Set up Gradle
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.9"
 
-      # 7. Use the Android SDK preinstalled on GitHub's Ubuntu runner.
       - name: Verify Android SDK
         run: |
           set -e
@@ -203,38 +279,18 @@ jobs:
           SDKMANAGER="$(find "$ANDROID_HOME/cmdline-tools" -type f -name sdkmanager | sort -V | tail -n 1)"
           test -n "$SDKMANAGER"
           echo "SDKMANAGER=$SDKMANAGER" >> "$GITHUB_ENV"
-          echo "Using Android SDK at $ANDROID_HOME"
 
-      # 8. Accept Android SDK Licenses
       - name: Accept Android SDK Licenses
-        run: |
-          yes | "$SDKMANAGER" --sdk_root="$ANDROID_HOME" --licenses || true
+        run: yes | "$SDKMANAGER" --sdk_root="$ANDROID_HOME" --licenses || true
 
-      # 9. Install Android SDK
       - name: Install Android SDK
         run: |
           "$SDKMANAGER" --sdk_root="$ANDROID_HOME" \
-            "platforms;android-35" \
-            "build-tools;35.0.0"
+            "platforms;android-35" "build-tools;35.0.0"
 
-      # 10. Verify project configuration
-      - name: Verify Gradle Files
-        run: |
-          set -e
-
-          test -f settings.gradle.kts
-          test -f build.gradle.kts
-          test -f app/build.gradle.kts
-          test -f app/src/main/AndroidManifest.xml
-
-          echo "All required project files exist."
-
-      # 11. Build APK
       - name: Build APK
-        run: |
-          gradle assembleDebug --stacktrace
+        run: gradle assembleDebug --stacktrace
 
-      # 12. Upload APK
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
