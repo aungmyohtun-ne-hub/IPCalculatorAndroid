@@ -243,7 +243,10 @@ jobs:
             DIR_NAME="${d%:*}"
             SIZE="${d#*:}"
             mkdir -p "$RES_DIR/$DIR_NAME"
-            convert ic_launcher.png -resize "${SIZE}x${SIZE}!" "$RES_DIR/$DIR_NAME/ic_launcher.png"
+            # Preserve the complete user-provided artwork and its black canvas.
+            # Scale the full square image down uniformly, then center it without cropping.
+            INNER_SIZE=$((SIZE * 72 / 100))
+            convert ic_launcher.png -resize "${INNER_SIZE}x${INNER_SIZE}" -gravity center -background black -extent "${SIZE}x${SIZE}" "$RES_DIR/$DIR_NAME/ic_launcher.png"
             cp "$RES_DIR/$DIR_NAME/ic_launcher.png" "$RES_DIR/$DIR_NAME/ic_launcher_round.png"
           done
           rm -rf "$RES_DIR/mipmap-anydpi-v26"
