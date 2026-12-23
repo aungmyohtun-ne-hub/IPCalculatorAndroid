@@ -26,6 +26,8 @@ jobs:
           unzip -o IPCalculatorAndroid_CloudBuild-v5.zip -d /tmp/ipc
           cp -a /tmp/ipc/IPCalculatorAndroid/. .
           base64 -d ic_launcher.png.b64 > ic_launcher.png
+          mkdir -p app/src/main/res/drawable-nodpi
+          base64 -d localhost_mark.png.b64 > app/src/main/res/drawable-nodpi/localhost_mark.png
 
           python3 - <<'PY'
           from pathlib import Path
@@ -147,8 +149,37 @@ jobs:
           if old not in s:
               raise SystemExit("Expected app header block not found; refusing partial patch")
           s = s.replace(old, new, 1)
+          footer_marker = "        root.addView(tableCard)"
+          footer_code = """        root.addView(tableCard)
+
+                  // Localhost Production footer
+                  val footerRow = LinearLayout(this).apply {
+                      orientation = LinearLayout.HORIZONTAL
+                      gravity = Gravity.CENTER
+                      setPadding(0, dp(18), 0, dp(8))
+                  }
+                  footerRow.addView(TextView(this).apply {
+                      text = "© 2026 Localhost Production"
+                      textSize = 10.5f
+                      typeface = Typeface.MONOSPACE
+                      setTextColor(textMuted)
+                      gravity = Gravity.CENTER_VERTICAL
+                  })
+                  footerRow.addView(android.widget.ImageView(this).apply {
+                      setImageResource(R.drawable.localhost_mark)
+                      scaleType = android.widget.ImageView.ScaleType.FIT_CENTER
+                      layoutParams = LinearLayout.LayoutParams(dp(18), dp(18)).apply {
+                          leftMargin = dp(6)
+                      }
+                      contentDescription = "Localhost Production logo"
+                  })
+                  root.addView(footerRow)
+          """
+          if footer_marker not in s:
+              raise SystemExit("Footer insertion point not found; refusing partial patch")
+          s = s.replace(footer_marker, footer_code, 1)
           p.write_text(s, encoding="utf-8")
-          print("Light/Dark switch patched.")
+          print("Light/Dark switch and footer patched.")
           PY
 
       - name: Create Gradle Build Files
