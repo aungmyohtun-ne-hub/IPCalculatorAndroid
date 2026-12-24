@@ -35,6 +35,8 @@ jobs:
 
           p = Path("app/src/main/java/com/rk/ipcalculator/MainActivity.kt")
           s = p.read_text(encoding="utf-8")
+          matches = [line for line in s.splitlines() if any(k in line.lower() for k in ("possible", "subnetting toolkit", "works offline", "no data collection", "setcontentview"))]
+          raise SystemExit("SOURCE_MATCHES: " + repr(matches))
           print("DEBUG UI SOURCE LINES:")
           for i, line in enumerate(s.splitlines(), 1):
               if any(k in line.lower() for k in ("possible", "subnetting toolkit", "works offline", "no data collection", "setcontentview", "setpadding")):
