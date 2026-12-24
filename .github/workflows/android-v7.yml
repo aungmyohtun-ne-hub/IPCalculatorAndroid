@@ -178,8 +178,40 @@ jobs:
           if footer_marker not in s:
               raise SystemExit("Footer insertion point not found; refusing partial patch")
           s = s.replace(footer_marker, footer_code, 1)
+          # Final UI copy and safe-area adjustments requested by the user.
+          old_version = "IPv4 subnetting toolkit • v1.1"
+          if old_version in s:
+              s = s.replace(old_version, "IPv4 Subnetting Toolkit • v1.2", 1)
+          else:
+              s, n = re.subn(r'IPv4\s+subnetting\s+toolkit\s*[•·]\s*v1\.1', 'IPv4 Subnetting Toolkit • v1.2', s, count=1, flags=re.I)
+              if n == 0:
+                  raise SystemExit("Could not locate the app subtitle/version string")
+
+          ip_candidates = re.findall(r'\b(?:val|var)\s+([A-Za-z_]\w*(?:ip|address)[A-Za-z_]\w*)\s*=', s, flags=re.I)
+          ip_var = next((v for v in ip_candidates if v.lower() in ("ipaddress", "ip", "enteredip", "ipv4address")), None)
+          table_pattern = re.compile(
+              r'All\s+\$\{[^}]+\}\s+of the Possible /(\$[A-Za-z_]\w*) Networks for (\$[A-Za-z_]\w*)\\nShowing\s+\$\{[^}]+\}\s+of\s+\$\{[^}]+\}'
+          )
+          def table_heading(m):
+              address_expr = "$" + ip_var if ip_var else m.group(2)
+              return "All of the Possible /" + m.group(1) + " Network for " + address_expr
+          s, table_count = table_pattern.subn(table_heading, s, count=1)
+          if table_count == 0:
+              simple = re.compile(r'All\s+\$\{[^}]+\}\s+of the Possible /(\$[A-Za-z_]\w*) Networks for (\$[A-Za-z_]\w*)')
+              s, table_count = simple.subn(table_heading, s, count=1)
+          if table_count == 0:
+              raise SystemExit("Could not locate the dynamic possible-networks table heading")
+
+          s = re.sub(r'Works Offline\s*[•·|—-]?\s*No Data Collection', '', s, flags=re.I)
+
+          if "root.setPadding(root.paddingLeft, root.paddingTop + dp(28)" not in s:
+              marker = "        setContentView(root)"
+              if marker in s:
+                  s = s.replace(marker, "        root.setPadding(root.paddingLeft, root.paddingTop + dp(28), root.paddingRight, root.paddingBottom)\n" + marker, 1)
+              else:
+                  raise SystemExit("Could not locate setContentView(root) for status-bar spacing")
           p.write_text(s, encoding="utf-8")
-          print("Light/Dark switch and footer patched.")
+          print("Version, dynamic table heading, footer copy, and status-bar spacing patched.")
           PY
 
       - name: Create Gradle Build Files
