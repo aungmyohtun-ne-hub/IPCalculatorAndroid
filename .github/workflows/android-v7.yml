@@ -25,7 +25,7 @@ jobs:
           mkdir -p /tmp/ipc
           unzip -o IPCalculatorAndroid_CloudBuild-v5.zip -d /tmp/ipc
           cp -a /tmp/ipc/IPCalculatorAndroid/. .
-          base64 -d ic_launcher.png.b64 > ic_launcher.png
+          test -s ic_launcher.jpeg
           mkdir -p app/src/main/res/drawable-nodpi
           base64 -d localhost_mark.png.b64 > app/src/main/res/drawable-nodpi/localhost_mark.png
 
@@ -243,10 +243,8 @@ jobs:
             DIR_NAME="${d%:*}"
             SIZE="${d#*:}"
             mkdir -p "$RES_DIR/$DIR_NAME"
-            # Preserve the complete user-provided artwork and its black canvas.
-            # Scale the full square image down uniformly, then center it without cropping.
-            INNER_SIZE=$((SIZE * 72 / 100))
-            convert ic_launcher.png -resize "${INNER_SIZE}x${INNER_SIZE}" -gravity center -background black -extent "${SIZE}x${SIZE}" "$RES_DIR/$DIR_NAME/ic_launcher.png"
+            # Use the exact JPEG uploaded by the user; only scale to Android's required density size.
+            convert ic_launcher.jpeg -resize "${SIZE}x${SIZE}" "$RES_DIR/$DIR_NAME/ic_launcher.png"
             cp "$RES_DIR/$DIR_NAME/ic_launcher.png" "$RES_DIR/$DIR_NAME/ic_launcher_round.png"
           done
           rm -rf "$RES_DIR/mipmap-anydpi-v26"
