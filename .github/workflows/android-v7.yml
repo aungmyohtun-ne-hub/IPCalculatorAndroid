@@ -35,10 +35,6 @@ jobs:
 
           p = Path("app/src/main/java/com/rk/ipcalculator/MainActivity.kt")
           s = p.read_text(encoding="utf-8")
-          print("DEBUG UI SOURCE LINES:")
-          for i, line in enumerate(s.splitlines(), 1):
-              if any(k in line.lower() for k in ("possible", "subnetting toolkit", "works offline", "no data collection", "setcontentview", "setpadding")):
-                  print(f"DEBUG {i}: {line!r}")
           marker = "class MainActivity : AppCompatActivity() {"
           helper = """class MainActivity : AppCompatActivity() {
 
@@ -172,7 +168,10 @@ jobs:
                   footerRow.addView(android.widget.ImageView(this).apply {
                       setImageResource(R.drawable.localhost_mark)
                       scaleType = android.widget.ImageView.ScaleType.FIT_CENTER
-                      layoutParams = LinearLayout.LayoutParams(dp(18), dp(18)).apply {
+                      imageTintList = android.content.res.ColorStateList.valueOf(
+                          color(if (isLightMode) "#16834A" else "#A7F3C5")
+                      )
+                      layoutParams = LinearLayout.LayoutParams(dp(24), dp(24)).apply {
                           leftMargin = dp(6)
                       }
                       contentDescription = "Localhost Production logo"
@@ -190,6 +189,31 @@ jobs:
 
           # Remove the extra offline/privacy line; keep the Localhost copyright footer above.
           s = s.replace('text = "Works offline • IPv4 • No data collection"', 'text = ""', 1)
+
+          # Improve contrast for input fields and network-class choices in Light Mode.
+          light_fix = """        if (isLightMode) {
+                      fun fixLightControls(view: View) {
+                          if (view is android.widget.EditText) {
+                              view.setTextColor(Color.parseColor("#17231D"))
+                              view.setHintTextColor(Color.parseColor("#64746B"))
+                          }
+                          if (view is TextView && view.text.toString() in setOf("Any", "A", "B", "C")) {
+                              view.setTextColor(Color.parseColor("#17231D"))
+                          }
+                          if (view is android.view.ViewGroup) {
+                              for (index in 0 until view.childCount) {
+                                  fixLightControls(view.getChildAt(index))
+                              }
+                          }
+                      }
+                      fixLightControls(root)
+                  }
+
+          """
+          set_marker = "        setContentView(scrollView)"
+          if set_marker not in s:
+              raise SystemExit("Could not locate setContentView for Light Mode contrast fix")
+          s = s.replace(set_marker, light_fix + set_marker, 1)
 
           scroll_marker = "        setContentView(scrollView)"
           if scroll_marker not in s:
